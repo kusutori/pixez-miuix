@@ -33,7 +33,6 @@ android {
     compileSdk {
         version = release(37) {
             minorApiLevel = 2
-            sdkExtension = 0
         }
     }
 

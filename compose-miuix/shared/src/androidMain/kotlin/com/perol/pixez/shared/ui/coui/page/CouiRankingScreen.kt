@@ -1,0 +1,266 @@
+package com.perol.pixez.shared.ui.coui.page
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.unit.dp
+import com.itos.coui.button.Button
+import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.CouiDialogActionStyle
+import com.itos.coui.dialog.Dialog
+import com.itos.coui.effect.couiButtonFeedback
+import com.itos.coui.picker.CalendarPicker
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text
+import com.itos.coui.theme.CouiTheme
+import com.itos.coui.theme.LocalCouiContentColor
+import com.perol.pixez.shared.ui.coui.component.CouiChipTabRow
+import com.perol.pixez.shared.ui.coui.component.CouiFilterChip
+import com.perol.pixez.shared.ui.coui.component.CouiIllustGrid
+import com.perol.pixez.shared.ui.coui.component.couiDialogMaterialOrNull
+import com.perol.pixez.shared.ui.coui.component.couiDialogPlacement
+import com.perol.pixez.shared.ui.coui.component.couiPrimaryActionColors
+import com.perol.pixez.shared.ui.coui.core.CouiErrorPlaceholder
+import com.perol.pixez.shared.ui.coui.core.CouiMainScaffold
+import com.perol.pixez.shared.ui.coui.core.CouiPlaceholder
+import com.perol.pixez.shared.ui.coui.core.CouiTopBarIconButton
+import com.perol.pixez.shared.ui.coui.core.withExtra
+import com.perol.pixez.shared.ui.coui.icon.CouiIcons
+import com.perol.pixez.shared.ui.i18n.LocalStrings
+import com.perol.pixez.shared.ui.state.RankingDateSelection
+import com.perol.pixez.shared.ui.state.RankingFeedRestoreCache
+import com.perol.pixez.shared.ui.state.RankingMode
+import com.perol.pixez.shared.ui.state.rememberRankingFeedState
+import java.time.LocalDate
+
+/**
+ * COUI 排行榜页：复用 [rememberRankingFeedState] 的分页/日期/恢复逻辑，仅替换视觉壳。
+ *
+ * 骨架用一级页 [CouiMainScaffold]；榜单类型 chip 栏作为正文头部（瀑布流 header / 占位正文首段），
+ * 可随内容滚进折叠顶栏覆盖区。日期入口在顶栏，选中日期后以文本形态展示。
+ */
+@Composable
+internal fun CouiRankingScreen(
+    onIllustClick: (Long) -> Unit,
+    feedRestore: RankingFeedRestoreCache,
+) {
+    val strings = LocalStrings.current
+    val feed = rememberRankingFeedState(feedRestore)
+    val rankingChips = remember(strings) {
+        RankingMode.entries.map { CouiFilterChip(key = it.code, label = it.label(strings)) }
+    }
+    var showDateDialog by rememberSaveable { mutableStateOf(false) }
+
+    CouiRankingDateDialog(
+        visible = showDateDialog,
+        date = feed.dateInput,
+        onDateChange = feed.onDateInputChange,
+        onDismiss = { showDateDialog = false },
+    )
+
+    CouiMainScaffold(
+        title = strings.tabRanking,
+        actions = {
+            if (feed.dateInput.isNotBlank()) {
+                CouiTopBarTextAction(
+                    text = feed.dateInput,
+                    onClick = { showDateDialog = true },
+                )
+            } else {
+                CouiTopBarIconButton(
+                    onClick = { showDateDialog = true },
+                    icon = CouiIcons.Calendar,
+                    contentDescription = strings.rankingDateLabel,
+                )
+            }
+            CouiTopBarIconButton(
+                onClick = feed.refresh,
+                icon = CouiIcons.Refresh,
+                contentDescription = strings.refresh,
+            )
+        },
+        topBarBottom = {
+            CouiChipTabRow(
+                chips = rankingChips,
+                selectedKey = feed.selectedMode.code,
+                onSelect = { key ->
+                    RankingMode.entries.firstOrNull { it.code == key }?.let(feed.onModeSelected)
+                },
+            )
+        },
+    ) { padding ->
+        val currentIllusts = feed.listState.filteredIllusts
+        when {
+            currentIllusts == null && feed.listState.initialError == null -> CouiPlaceholder(
+                message = strings.loading,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .consumeWindowInsets(padding),
+            )
+
+            currentIllusts == null && feed.listState.initialError != null -> CouiErrorPlaceholder(
+                error = feed.listState.initialError,
+                onRetry = feed.refresh,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .consumeWindowInsets(padding),
+            )
+
+            currentIllusts != null && currentIllusts.isEmpty() -> CouiPlaceholder(
+                message = strings.rankingEmpty,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .consumeWindowInsets(padding),
+            )
+
+            currentIllusts != null -> CouiIllustGrid(
+                illusts = currentIllusts,
+                state = feed.gridState,
+                onIllustClick = onIllustClick,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .consumeWindowInsets(padding),
+                // 惰性求值：折叠顶栏高度逐帧变化，组合期读取会让整个瀑布流每帧重组。
+                contentPadding = remember(padding) {
+                    padding.withExtra(start = 10.dp, top = 4.dp, end = 10.dp, bottom = 8.dp)
+                },
+                hasMore = feed.listState.nextUrl != null,
+                isLoadingMore = feed.listState.isLoadingMore,
+                loadMoreError = feed.listState.loadMoreError,
+                isRefreshing = feed.listState.isRefreshing,
+                onLoadMore = feed.loadMore,
+            )
+        }
+    }
+}
+
+/** 顶栏日期入口：已选日期时以文本展示，长日期不挤压图标按钮。 */
+@Composable
+private fun CouiTopBarTextAction(
+    text: String,
+    onClick: () -> Unit,
+) {
+    val pressInteraction = remember { MutableInteractionSource() }
+    // 顶栏内容色由库按滚动/API 能力注入，缺失时退回强调色。
+    val contentColor = LocalCouiContentColor.current.takeOrElse { CouiTheme.colorScheme.accent }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .couiButtonFeedback(dark = CouiTheme.isDark, interactionSource = pressInteraction, list = false)
+            .clickable(
+                interactionSource = pressInteraction,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            kind = CouiTextKind.ItemSummary,
+            color = contentColor,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * 日期筛选弹窗：COUI 官方 Dialog + [CalendarPicker]（月网格与可展开的三列年月日滚轮同源），
+ * 点选只改草稿，确认才写回筛选状态；玻璃材质按能力边界自动降级为不透明。
+ */
+@Composable
+private fun CouiRankingDateDialog(
+    visible: Boolean,
+    date: String,
+    onDateChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalStrings.current
+    var today by remember { mutableStateOf(RankingDateSelection.today()) }
+    var draftDate by remember(date) {
+        mutableStateOf(
+            RankingDateSelection.clampToRange(
+                RankingDateSelection.parseOrNull(date) ?: today,
+                RankingDateSelection.earliestDate,
+                today,
+            ),
+        )
+    }
+    LaunchedEffect(visible, date) {
+        if (visible) {
+            val now = RankingDateSelection.today()
+            today = now
+            draftDate = RankingDateSelection.clampToRange(
+                RankingDateSelection.parseOrNull(date) ?: now,
+                RankingDateSelection.earliestDate,
+                now,
+            )
+        }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        visible = visible,
+        material = couiDialogMaterialOrNull(),
+        title = strings.rankingDateLabel,
+        placement = couiDialogPlacement(),
+        confirmAction = CouiDialogAction(
+            text = strings.confirm,
+            onClick = {
+                onDateChange(RankingDateSelection.format(draftDate))
+                onDismiss()
+            },
+            style = CouiDialogActionStyle.Primary,
+            colors = couiPrimaryActionColors(),
+        ),
+        dismissAction = CouiDialogAction(text = strings.cancel, onClick = onDismiss),
+    ) {
+        CalendarPicker(
+            modifier = Modifier.fillMaxWidth(),
+            value = kotlinx.datetime.LocalDate(draftDate.year, draftDate.monthNumber, draftDate.dayOfMonth).let {
+                java.time.LocalDate.of(it.year, it.monthNumber, it.dayOfMonth)
+            },
+            onValueChange = { draftDate = kotlinx.datetime.LocalDate(it.year, it.monthValue, it.dayOfMonth) },
+            minDate = java.time.LocalDate.of(
+                RankingDateSelection.earliestDate.year,
+                RankingDateSelection.earliestDate.monthNumber,
+                RankingDateSelection.earliestDate.dayOfMonth,
+            ),
+            maxDate = java.time.LocalDate.of(today.year, today.monthNumber, today.dayOfMonth),
+        )
+        if (date.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Button(
+                onClick = {
+                    onDateChange("")
+                    onDismiss()
+                },
+                style = CouiButtonStyle.Transparent,
+            ) {
+                Text(text = strings.actionClear, kind = CouiTextKind.Button)
+            }
+        }
+    }
+}
+

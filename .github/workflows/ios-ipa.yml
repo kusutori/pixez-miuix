@@ -1,0 +1,97 @@
+name: Build iOS Unsigned IPA
+
+on:
+  push:
+    branches:
+      - feat/ios-cmp
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios-ipa:
+    runs-on: xcode-27
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect macOS & Xcode environment
+        run: |
+          sw_vers
+          xcodebuild -version
+          ls -d /Applications/Xcode*.app
+          swift --version
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Pin Gradle Java home for Xcode script phase
+        run: |
+          mkdir -p "$HOME/.gradle"
+          echo "org.gradle.java.home=$JAVA_HOME" >> "$HOME/.gradle/gradle.properties"
+          echo "org.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC" >> "$HOME/.gradle/gradle.properties"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Compile Kotlin/Native iOS Arm64 framework
+        working-directory: compose-miuix
+        run: |
+          chmod +x gradlew
+          ./gradlew :shared:linkReleaseFrameworkIosArm64 --console=plain
+
+      - name: Install XcodeGen & generate Xcode project
+        working-directory: compose-miuix/iosApp
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Archive unsigned iOS Release app
+        working-directory: compose-miuix/iosApp
+        run: |
+          xcodebuild archive \
+            -project PixEz.xcodeproj \
+            -scheme PixEz \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/PixEz.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            ENABLE_USER_SCRIPT_SANDBOXING=NO
+
+      - name: Package unsigned IPA and verify bundle contents
+        working-directory: compose-miuix/iosApp
+        run: |
+          APP_PATH="build/PixEz.xcarchive/Products/Applications/PixEz.app"
+          test -d "$APP_PATH"
+          echo "=== PixEz.app top-level contents ==="
+          ls -la "$APP_PATH"
+          echo "=== Checking Compose Multiplatform resources ==="
+          test -d "$APP_PATH/compose-resources"
+          find "$APP_PATH/compose-resources" -maxdepth 4 | head -n 40
+          rm -rf build/ipa build/PixEz-iOS-unsigned.ipa
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/
+          (cd build/ipa && zip -qry ../PixEz-iOS-unsigned.ipa Payload)
+          ls -lh build/PixEz-iOS-unsigned.ipa
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PixEz-iOS-unsigned-ipa
+          path: compose-miuix/iosApp/build/PixEz-iOS-unsigned.ipa
+          retention-days: 30

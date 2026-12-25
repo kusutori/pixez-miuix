@@ -50,3 +50,9 @@ RELEASE_NOTES_GUIDE.md
 release-notes-*.md
 
 .goal/
+
+# iOS XcodeGen / Xcode build artifacts
+compose-miuix/iosApp/*.xcodeproj/
+compose-miuix/iosApp/*.xcworkspace/
+*.ipa
+*.xcarchive/

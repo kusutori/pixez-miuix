@@ -8,6 +8,7 @@
 
 ### 新增
 
+- 新增实验性 iOS（Compose Multiplatform + HyperOS/MIUIX 皮肤）适配、最小 SwiftUI 宿主工程与 GitHub Actions 无签名 IPA 自动构建工作流。
 - 为 HyperOS 皮肤新增「悬浮底栏样式」设置选项，支持在 HyperOS 玻璃底栏与 iOS 液态玻璃底栏之间切换。
 - 为 HyperOS 皮肤的悬浮玻璃底栏右侧与宽屏侧栏底部新增快捷设置入口。
 
